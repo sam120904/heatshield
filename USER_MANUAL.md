@@ -40,14 +40,15 @@ Run the frontend server from the second terminal with:
 
 ## 2. Use the dashboard
 
-1. **Choose a city.** Use the location selector to choose Delhi, Jaipur, Lucknow, Ahmedabad, or Nagpur. The dashboard requests the selected city's data from the backend and updates the weather values, heat index, risk band, forecast chart, map focus, and advisory.
-2. **Choose a forecast time.** Use the forecast-time selector or chart controls to inspect another available forecast period. Values and charts reflect the selected backend forecast record.
-3. **Inspect the localized view.** The map shows the supported city locations and their backend-derived risk status. Select a marker to focus a city. Map tiles require an internet connection.
-4. **Read the source label.** Live mode is the default and uses Open-Meteo model forecast output. The source status and retrieval time identify where and when the response was obtained. If a live request cannot be used, the dashboard displays a fallback indicator. Treat fallback values as synthetic demo data, not live weather.
-5. **Try the scenario panel.** Change its weather inputs and submit/calculate the scenario. The frontend sends the inputs to the backend; the returned response updates the calculated Heat Index, project risk band, and illustrative thermal-stress proxy.
-6. **Review advisories.** The dashboard's practical recommendations depend on the current calculated risk band. They are general educational guidance, not personalized health advice.
-7. **Use demo mode only when needed.** Turn off the **Live forecast** control to deliberately use synthetic examples. The interface labels this source as demo data.
-8. **Change the appearance.** Use the **Dark mode** button in the top bar to switch between light and dark themes. HeatShield remembers your choice in this browser for your next visit; choose **Light mode** to switch back.
+1. **Overview.** Starts with the selected city's project risk and weather KPIs, then shows a localized map preview, five-day chart, priority alerts, and scenario explorer.
+2. **Choose a city.** Use the top location selector to choose Delhi, Jaipur, Lucknow, Ahmedabad, or Nagpur. The dashboard retrieves the selected location's backend response and updates its KPIs, forecast chart, selected map marker, risk-based advisories, alerts, and scenario defaults. The city table and map markers also let you select a city.
+3. **Heat Risk Map.** Use the navigation to open the full Leaflet/OpenStreetMap view. Markers are colored from backend risk classifications and popups show backend weather values and their data status. Map tiles require an internet connection.
+4. **Forecast Analysis.** Open the forecast page and choose the next three or five days. The chart shows daily maximum air temperature and estimated Heat Index, with units, forecast date labels, provider, and retrieval timestamp.
+5. **Public Health Advisories.** The advisory page displays general backend-generated recommendations for the selected city and risk band. These are not personalized health advice.
+6. **Alerts Center.** Forecast-derived project alerts use backend weather and provisional project rules. If synthetic data is selected or used as a fallback, alerts are marked as simulated demo alerts.
+7. **Source and demo mode.** Live Open-Meteo model forecast mode is the default. Source status and forecast retrieval time are displayed. If live data cannot be used, the dashboard shows a fallback state. Turn off **Live forecast** to deliberately choose synthetic examples. Synthetic values are never live observations.
+8. **Scenario explorer.** Change temperature, humidity, wind, and solar sliders. The frontend sends these inputs to the backend; the response updates Heat Index, risk band, and illustrative thermal-stress proxy. The proxy is not WBGT.
+9. **Change appearance.** Use the **Dark mode** button in the top bar to switch between light and dark themes. HeatShield remembers your choice in this browser; choose **Light mode** to switch back.
 
 ## 3. Units and interpretation
 

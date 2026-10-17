@@ -1,12 +1,16 @@
 # HeatShield — Extreme Heatwave Early Warning Demo
 
-HeatShield is a college mini-project dashboard that combines weather inputs with a transparent environmental heat-risk estimate. The main application is a static HTML/CSS/JavaScript dashboard served by FastAPI. A small Streamlit prototype remains available in `app.py` as a separate learning view.
+HeatShield is a college mini-project dashboard that combines weather forecasts with a transparent environmental heat-risk estimate. The main application is a responsive HTML/CSS/JavaScript dashboard served by FastAPI. A small Streamlit prototype remains available in `app.py` as a separate learning view.
 
 ## Features
 
 - Five example Indian city-centre locations: Delhi, Jaipur, Lucknow, Ahmedabad, and Nagpur. Selecting a city refreshes its conditions, forecast, map highlight, risk summary, and advisories.
+- Six navigable views: Overview, Heat Risk Map, Forecast Analysis, Public Health Advisories, Alerts Center, and About & Methodology.
+- Overview with current risk first, compact weather KPIs, a Leaflet map preview, five-day forecast chart, and highest-priority city alerts.
+- Interactive full regional map and backend-fed city conditions table; marker colors and popup values use returned forecast/risk responses.
 - Five-day Open-Meteo forecasts for all five cities by default, with source and retrieval-time indicators, explicit synthetic demo mode, and per-city fallback labels.
-- Backend-calculated estimated NWS Heat Index, project-defined risk categories, map markers, forecast charts, advisories, informational project alerts, and scenario results. The frontend fetches these values from the backend.
+- Backend-calculated estimated NWS Heat Index, project-defined risk categories, map markers, forecast charts, risk-based advisories, forecast-derived project alerts, and scenario results. The frontend fetches these values through a centralized API client.
+- Loading, empty, and API error states; live forecasts, demo samples, and synthetic fallback records are visibly distinguished.
 - A scenario panel for changing weather inputs and seeing the backend return an updated risk result.
 - A light/dark appearance toggle that remembers the selected theme on the current browser.
 - Solar and wind scenario adjustment shown only as an **illustrative thermal-stress proxy**, not WBGT.
