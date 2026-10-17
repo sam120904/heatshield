@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="HeatShield localized environmental heat-risk demonstration dashboard">
+  <title>HeatShield | Heat Risk Monitor</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#overview"><span class="brand-icon">☀</span><span>HeatShield<small>HEAT RISK MONITOR</small></span></a>
+    <nav aria-label="Main navigation">
+      <a class="active" href="#overview">▦ <span>Overview</span></a>
+      <a href="#map-section">⌖ <span>Heat Risk Map</span></a>
+      <a href="#forecast-section">⌁ <span>Forecast Analysis</span></a>
+      <a href="#advisories-section">♡ <span>Public Health Advisories</span></a>
+      <a href="#alerts-section">⚑ <span>Alerts</span></a>
+      <a href="#about-section">ⓘ <span>About the Project</span></a>
+    </nav>
+    <div class="sidebar-foot"><span class="pulse"></span> Preparedness dashboard<br><small>Demonstration only · not an official warning</small></div>
+  </aside>
+  <main class="main" id="overview">
+    <header class="topbar"><div class="mobile-brand">☀ HeatShield</div><div class="header-controls">
+      <label for="city-select">Location</label><select id="city-select" aria-label="Select location"></select>
+      <span id="source-status" class="status-pill">Loading data…</span><time id="clock"></time>
+      <button id="refresh-btn" class="refresh" type="button" aria-label="Refresh weather data">↻ <span>Refresh</span></button>
+    </div></header>
+    <div class="content">
+      <section class="page-title"><div><p class="eyebrow">ENVIRONMENTAL CONDITIONS · INDIA</p><h1>Heat Risk Overview</h1><p>Localized conditions to support heat preparedness.</p></div>
+        <label class="mode-toggle"><input id="live-toggle" type="checkbox" checked><span class="switch"></span><span>Live forecast · default</span></label></section>
+      <div class="notice"><b>Demo limitation</b><span>Informational environmental estimates only. Not a medical assessment, official warning, mortality prediction, or hospitalization forecast.</span></div>
+      <div id="fallback-notice" class="notice fallback-notice" hidden><b>Fallback in use</b><span id="fallback-message">Some locations are using synthetic demo data because live weather was unavailable. Those locations are identified on the map.</span></div>
+      <section class="kpis" aria-label="Current weather indicators">
+        <article class="kpi"><span>Air temperature</span><strong id="temperature">—</strong><small>2 m air temperature</small></article>
+        <article class="kpi"><span>Relative humidity</span><strong id="humidity">—</strong><small>Near-surface humidity</small></article>
+        <article class="kpi"><span>Wind speed</span><strong id="wind">—</strong><small>10 m · km/h</small></article>
+        <article class="kpi"><span>Estimated Heat Index</span><strong id="heat-index">—</strong><small>NWS method · °C</small></article>
+        <article class="kpi risk-kpi"><span>Current project band</span><strong id="risk-band">—</strong><small>Provisional project thresholds</small></article>
+      </section>
+      <div class="grid-two">
+        <section class="panel" id="map-section"><div class="panel-heading"><div><h2>Regional heat risk</h2><p id="map-caption">City-centre risk from backend weather responses</p></div><span id="map-source-tag" class="tag">LIVE DATA</span></div><div id="map" role="application" aria-label="Map of city heat risk"></div><div class="legend" aria-label="Risk band legend"><span><i class="dot low"></i>Low</span><span><i class="dot moderate"></i>Moderate</span><span><i class="dot high"></i>High</span><span><i class="dot very-high"></i>Very High</span><span><i class="dot extreme"></i>Extreme</span></div></section>
+        <section class="panel" id="forecast-section"><div class="panel-heading"><div><h2>Forecast analysis</h2><p>Daily maximum air temperature and Heat Index</p></div><select id="forecast-days" aria-label="Forecast period"><option value="5">Next 5 days</option><option value="3">Next 3 days</option></select></div><div class="chart-wrap"><canvas id="forecast-chart" aria-label="Temperature and heat index forecast chart"></canvas></div><p class="chart-note">Heat Index uses temperature and humidity and assumes shade and light wind; it does not include solar radiation or wind.</p></section>
+      </div>
+      <div class="grid-two second-row">
+        <section class="panel"><div class="panel-heading"><div><h2>Risk distribution</h2><p id="distribution-caption">City counts calculated by the backend</p></div></div><div class="chart-wrap distribution"><canvas id="risk-chart" aria-label="Risk category distribution chart"></canvas></div></section>
+        <section class="panel scenario"><div class="panel-heading"><div><h2>Scenario explorer</h2><p>Adjust weather inputs to explore project rules</p></div><span class="tag">ILLUSTRATIVE</span></div>
+          <div class="scenario-grid"><label>Temperature <output id="scenario-temp-value">38°C</output><input id="scenario-temp" type="range" min="20" max="44.4" value="38" step="0.5"></label>
+            <label>Humidity <output id="scenario-humidity-value">45%</output><input id="scenario-humidity" type="range" min="0" max="100" value="45"></label>
+            <label>Wind speed <output id="scenario-wind-value">8 km/h</output><input id="scenario-wind" type="range" min="0" max="60" value="8"></label>
+            <label>Solar radiation <output id="scenario-solar-value">700 W/m²</output><input id="scenario-solar" type="range" min="0" max="1200" value="700" step="10"></label></div>
+          <div class="scenario-results"><div><small>NWS Heat Index</small><strong id="scenario-hi">—</strong></div><div><small>Heat Index band</small><strong id="scenario-band">—</strong></div><div><small>Illustrative proxy</small><strong id="scenario-proxy">—</strong></div></div>
+          <p id="scenario-assumptions" class="chart-note">Scenario results are calculated by the backend. The solar/wind adjustment is an illustrative thermal-stress proxy, not WBGT.</p>
+        </section>
+      </div>
+      <div class="grid-two second-row">
+        <section class="panel" id="advisories-section"><div class="panel-heading"><div><h2>Public-health advisories</h2><p id="advisory-band">Informational recommendations</p></div></div><ul id="advisory-list" class="advisory-list"></ul></section>
+        <section class="panel" id="alerts-section"><div class="panel-heading"><div><h2>Alerts</h2><p>Informational project alerts, not official warnings</p></div><span class="tag">PROJECT RULES</span></div><div id="alert-list" class="alert-list"></div></section>
+      </div>
+      <section class="panel about" id="about-section"><div class="panel-heading"><div><h2>About HeatShield</h2><p>Project objective, methodology, sources, and limitations</p></div></div><div class="about-grid">
+        <div><h3>Objective</h3><p>Turn weather inputs into clear, localized environmental heat-risk information to support preparedness discussions.</p></div>
+        <div><h3>Methodology</h3><p>NWS Heat Index from air temperature and relative humidity. It assumes shade and light wind. Provisional project risk thresholds are not official Indian government warning thresholds.</p></div>
+        <div><h3>Data sources</h3><p>Live mode is the default and requests Open-Meteo model forecasts; those are forecasts, not ground observations. The bundled sample values are synthetic and are used only when demo mode is selected or a location forecast falls back after an API/data error.</p></div>
+        <div><h3>Limitations & future scope</h3><p>This demo is not medical guidance and predicts no mortality or hospitalization outcomes. Credible health-outcome modeling needs appropriate local health data and validation. Improve with ward-level, quality-controlled observations and local evaluation.</p></div>
+      </div></section>
+      <footer>HeatShield college mini-project · Follow official local warnings and emergency guidance.</footer>
+    </div>
+  </main>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
+  <script src="/static/script.js" defer></script>
+</body></html>

@@ -99,7 +99,7 @@ st.subheader("Scenario panel")
 st.caption("Change inputs to explore the project rules. Solar/wind adjustment is an illustrative thermal-stress proxy, not WBGT.")
 with st.expander("Adjust weather inputs"):
     a, b, c, d = st.columns(4)
-    temp = a.slider("Temperature (°C)", 20.0, 55.0, float(row.temperature_c), .5)
+    temp = a.slider("Temperature (°C)", 20.0, 44.4, min(float(row.temperature_c), 44.4), .5)
     humidity = b.slider("Relative humidity (%)", 0, 100, int(row.humidity_pct))
     wind = c.slider("Wind speed (km/h)", 0.0, 60.0, float(row.wind_kmh), .5)
     solar = d.slider("Solar radiation (W/m²)", 0, 1200, int(row.solar_wm2), 10)

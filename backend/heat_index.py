@@ -3,8 +3,8 @@ from heat_index import celsius_to_fahrenheit, fahrenheit_to_celsius
 
 
 def heat_index_c(temp_c: float, humidity: float) -> float:
-    if not -50 <= temp_c <= 60:
-        raise ValueError("Temperature must be between -50 and 60 °C")
+    if not -50 <= temp_c <= 44.4:
+        raise ValueError("Temperature must be between -50 and 44.4 °C for this demo's Heat Index range")
     if not 0 <= humidity <= 100:
         raise ValueError("Relative humidity must be between 0 and 100%")
     t, rh = celsius_to_fahrenheit(temp_c), float(humidity)

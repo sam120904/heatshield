@@ -16,7 +16,7 @@ def test_heat_index_hot_humid_is_above_air_temperature():
     assert heat_index_c(40, 60) > 40
 
 
-@pytest.mark.parametrize("temp,humidity", [(61, 50), (20, -1), (20, 101)])
+@pytest.mark.parametrize("temp,humidity", [(44.5, 50), (61, 50), (20, -1), (20, 101)])
 def test_invalid_inputs_raise(temp, humidity):
     with pytest.raises(ValueError):
         heat_index_c(temp, humidity)
