@@ -41,6 +41,10 @@ def test_unknown_city_is_rejected():
     assert client.get('/api/weather?city=Atlantis&source=demo').status_code == 404
 
 
+def test_invalid_source_is_rejected():
+    assert client.get('/api/weather?city=Delhi&source=pretend-live').status_code == 422
+
+
 def test_live_provider_failure_falls_back_to_synthetic(monkeypatch):
     weather.clear_cache()
 

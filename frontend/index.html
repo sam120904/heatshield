@@ -5,7 +5,7 @@
   <meta name="description" content="HeatShield localized environmental heat-risk demonstration dashboard">
   <title>HeatShield | Heat Risk Monitor</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <aside class="sidebar">
@@ -24,6 +24,7 @@
     <header class="topbar"><div class="mobile-brand">☀ HeatShield</div><div class="header-controls">
       <label for="city-select">Location</label><select id="city-select" aria-label="Select location"></select>
       <span id="source-status" class="status-pill">Loading data…</span><time id="clock"></time>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" title="Switch to dark mode"><span aria-hidden="true">☾</span><span class="theme-label">Dark mode</span></button>
       <button id="refresh-btn" class="refresh" type="button" aria-label="Refresh weather data">↻ <span>Refresh</span></button>
     </div></header>
     <div class="content">
@@ -45,10 +46,10 @@
       <div class="grid-two second-row">
         <section class="panel"><div class="panel-heading"><div><h2>Risk distribution</h2><p id="distribution-caption">City counts calculated by the backend</p></div></div><div class="chart-wrap distribution"><canvas id="risk-chart" aria-label="Risk category distribution chart"></canvas></div></section>
         <section class="panel scenario"><div class="panel-heading"><div><h2>Scenario explorer</h2><p>Adjust weather inputs to explore project rules</p></div><span class="tag">ILLUSTRATIVE</span></div>
-          <div class="scenario-grid"><label>Temperature <output id="scenario-temp-value">38°C</output><input id="scenario-temp" type="range" min="20" max="44.4" value="38" step="0.5"></label>
-            <label>Humidity <output id="scenario-humidity-value">45%</output><input id="scenario-humidity" type="range" min="0" max="100" value="45"></label>
-            <label>Wind speed <output id="scenario-wind-value">8 km/h</output><input id="scenario-wind" type="range" min="0" max="60" value="8"></label>
-            <label>Solar radiation <output id="scenario-solar-value">700 W/m²</output><input id="scenario-solar" type="range" min="0" max="1200" value="700" step="10"></label></div>
+          <div class="scenario-grid"><label>Temperature <output id="scenario-temp-value">Loading…</output><input id="scenario-temp" type="range" min="20" max="44.4" step="0.5" disabled></label>
+            <label>Humidity <output id="scenario-humidity-value">Loading…</output><input id="scenario-humidity" type="range" min="0" max="100" disabled></label>
+            <label>Wind speed <output id="scenario-wind-value">Loading…</output><input id="scenario-wind" type="range" min="0" max="60" disabled></label>
+            <label>Solar radiation <output id="scenario-solar-value">Loading…</output><input id="scenario-solar" type="range" min="0" max="1200" step="10" disabled></label></div>
           <div class="scenario-results"><div><small>NWS Heat Index</small><strong id="scenario-hi">—</strong></div><div><small>Heat Index band</small><strong id="scenario-band">—</strong></div><div><small>Illustrative proxy</small><strong id="scenario-proxy">—</strong></div></div>
           <p id="scenario-assumptions" class="chart-note">Scenario results are calculated by the backend. The solar/wind adjustment is an illustrative thermal-stress proxy, not WBGT.</p>
         </section>
@@ -68,5 +69,5 @@
   </main>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js"></script>
-  <script src="/static/script.js" defer></script>
+  <script src="/script.js" defer></script>
 </body></html>

@@ -29,6 +29,16 @@ def home():
     return FileResponse(FRONTEND / "index.html")
 
 
+@app.get("/style.css", include_in_schema=False)
+def frontend_stylesheet():
+    return FileResponse(FRONTEND / "style.css", media_type="text/css")
+
+
+@app.get("/script.js", include_in_schema=False)
+def frontend_script():
+    return FileResponse(FRONTEND / "script.js", media_type="application/javascript")
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok", "version": app.version}

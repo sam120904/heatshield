@@ -4,10 +4,16 @@ HeatShield is a college mini-project dashboard that combines weather inputs with
 
 ## Features
 
-- Five example Indian city-centre locations: Delhi, Jaipur, Lucknow, Ahmedabad, and Nagpur.
-- Five-day Open-Meteo forecasts for all five cities by default, with explicit synthetic demo mode and per-city fallback labels.
-- Estimated NWS Heat Index, project-defined risk categories, map, charts, advisories, demo alerts, and scenario explorer.
+- Five example Indian city-centre locations: Delhi, Jaipur, Lucknow, Ahmedabad, and Nagpur. Selecting a city refreshes its conditions, forecast, map highlight, risk summary, and advisories.
+- Five-day Open-Meteo forecasts for all five cities by default, with source and retrieval-time indicators, explicit synthetic demo mode, and per-city fallback labels.
+- Backend-calculated estimated NWS Heat Index, project-defined risk categories, map markers, forecast charts, advisories, informational project alerts, and scenario results. The frontend fetches these values from the backend.
+- A scenario panel for changing weather inputs and seeing the backend return an updated risk result.
+- A light/dark appearance toggle that remembers the selected theme on the current browser.
 - Solar and wind scenario adjustment shown only as an **illustrative thermal-stress proxy**, not WBGT.
+
+## User manual
+
+For step-by-step startup, dashboard controls, data-source labels, troubleshooting, and interpretation guidance, see the [User Manual](USER_MANUAL.md).
 
 ## Run on Windows
 
@@ -50,15 +56,15 @@ app.py         Optional Streamlit prototype from the original beginner workflow
 | --- | --- |
 | `GET /api/health` | Service status and version |
 | `GET /api/locations` | Supported city-centre coordinates |
-| `GET /api/weather?city=Delhi&source=demo` | Weather records, source status, Heat Index, risk, and proxy |
-| `GET /api/forecast?city=Delhi&source=demo` | Up to five days of records for a location |
-| `GET /api/risks?source=demo` | Risk summary for all five example cities |
-| `GET /api/advisories?city=Delhi&source=demo` | Informational recommendations for the current band |
-| `GET /api/dashboard?city=Delhi&source=demo` | Consolidated dashboard response |
+| `GET /api/weather?city=Delhi` | Live weather records by default, source status, Heat Index, risk, and proxy |
+| `GET /api/forecast?city=Delhi` | Up to five days of live records for a location |
+| `GET /api/risks` | Live risk summary for all five example cities |
+| `GET /api/advisories?city=Delhi` | Informational recommendations for the calculated band |
+| `GET /api/dashboard?city=Delhi` | Consolidated dashboard response, live data by default |
 | `POST /api/scenario` | Backend Heat Index, risk band, and illustrative proxy for slider inputs |
 | `POST /api/refresh` | Clear the in-memory live-forecast cache |
 
-`source=live` is the API default. The API validates city, source, and scenario input ranges. Live forecasts are cached for ten minutes; refresh clears that cache. Weather responses include `temperature_c`, `humidity_pct`, `wind_kmh`, `solar_wm2`, `heat_index_c`, risk category, provider, retrieval timestamp, and source status.
+`source=live` is the API default; pass `source=demo` only when intentionally selecting synthetic examples. The API validates city, source, and scenario input ranges. Live forecasts are cached for ten minutes; refresh clears that cache. Weather responses include `temperature_c`, `humidity_pct`, `wind_kmh`, `solar_wm2`, `heat_index_c`, risk category, provider, retrieval timestamp, and source status.
 
 ## Testing
 
