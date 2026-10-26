@@ -1,5 +1,6 @@
 from typing import Literal
-from pydantic import BaseModel, Field
+import re
+from pydantic import BaseModel, Field, model_validator
 
 
 class Location(BaseModel):
@@ -16,6 +17,9 @@ class WeatherRecord(BaseModel):
     wind_kmh: float
     solar_wm2: float
     heat_index_c: float
+    wbgt_estimate_c: float
+    daily_max_temperature_c: float
+    heatwave_indicator: dict
     risk: Literal["Low", "Moderate", "High", "Very High", "Extreme"]
     illustrative_proxy_c: float
 
@@ -37,7 +41,33 @@ class ScenarioInput(BaseModel):
 
 class ScenarioOutput(BaseModel):
     heat_index_c: float
+    wbgt_estimate_c: float
     risk: Literal["Low", "Moderate", "High", "Very High", "Extreme"]
     illustrative_proxy_c: float
     illustrative_proxy_risk: Literal["Low", "Moderate", "High", "Very High", "Extreme"]
     assumptions: str
+
+
+class SubscribeInput(BaseModel):
+    name: str = Field(default="", max_length=120)
+    contact_type: Literal["email", "telegram"]
+    contact_value: str = Field(min_length=3, max_length=254)
+    city: str = Field(min_length=2, max_length=160)
+    latitude: float | None = Field(default=None, ge=5, le=38.5)
+    longitude: float | None = Field(default=None, ge=68, le=97.5)
+    language: Literal["en", "hi"] = "en"
+    threshold_band: Literal["Moderate", "High", "Very High", "Extreme"] = "High"
+
+    @model_validator(mode="after")
+    def validate_subscription(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Provide both latitude and longitude, or neither.")
+        if self.contact_type == "email" and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", self.contact_value):
+            raise ValueError("Enter a valid email address.")
+        if self.contact_type == "telegram" and not re.fullmatch(r"-?\d{4,20}", self.contact_value):
+            raise ValueError("Telegram contact must be a numeric chat ID.")
+        return self
+
+
+class UnsubscribeInput(BaseModel):
+    token: str = Field(min_length=32, max_length=128)

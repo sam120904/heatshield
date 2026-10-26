@@ -1,100 +1,137 @@
-# HeatShield — Extreme Heatwave Early Warning Demo
+# HeatShield — Environmental Heat Intelligence Prototype
 
-HeatShield is a college mini-project dashboard that combines weather forecasts with a transparent environmental heat-risk estimate. The main application is a responsive HTML/CSS/JavaScript dashboard served by FastAPI. A small Streamlit prototype remains available in `app.py` as a separate learning view.
+HeatShield is a full-stack college project prototype built with FastAPI, vanilla HTML/CSS/JavaScript, SQLite/SQLAlchemy, and Open-Meteo. It is designed to demonstrate working forecast retrieval, persistent subscriptions, scheduled notifications, neighborhood search, calculation methods, and source-aware offline behavior. It is not an operational public warning system.
 
 ## Features
 
-- Five example Indian city-centre locations: Delhi, Jaipur, Lucknow, Ahmedabad, and Nagpur. Selecting a city refreshes its conditions, forecast, map highlight, risk summary, and advisories.
-- Six navigable views: Overview, Heat Risk Map, Forecast Analysis, Public Health Advisories, Alerts Center, and About & Methodology.
-- Overview with current risk first, compact weather KPIs, a Leaflet map preview, five-day forecast chart, and highest-priority city alerts.
-- Interactive full regional map and backend-fed city conditions table; marker colors and popup values use returned forecast/risk responses.
-- Five-day Open-Meteo forecasts for all five cities by default, with source and retrieval-time indicators, explicit synthetic demo mode, and per-city fallback labels.
-- Backend-calculated estimated NWS Heat Index, project-defined risk categories, map markers, forecast charts, risk-based advisories, forecast-derived project alerts, and scenario results. The frontend fetches these values through a centralized API client.
-- Loading, empty, and API error states; live forecasts, demo samples, and synthetic fallback records are visibly distinguished.
-- A scenario panel for changing weather inputs and seeing the backend return an updated risk result.
-- A light/dark appearance toggle that remembers the selected theme on the current browser.
-- Solar and wind scenario adjustment shown only as an **illustrative thermal-stress proxy**, not WBGT.
+- Live Open-Meteo forecasts for Delhi, Jaipur, Lucknow, Ahmedabad, and Nagpur; live mode is the default. Bundled CSV values are synthetic demo/fallback examples and are visibly identified.
+- India place geocoding, browser location selection, coordinate-based weather/forecast/dashboard requests, and a Leaflet map with clickable backend-fed markers.
+- Forecast chart for air temperature, estimated NWS Heat Index, and estimated WBGT, with source and retrieval timestamps.
+- Backend project risk bands, configurable IMD-criteria input indicator, Hindi/English advisories, and an interactive scenario panel.
+- Persistent SQLite forecast snapshots (10-minute TTL), subscriber records, alerts, and notification logs. `DATABASE_URL` supports PostgreSQL.
+- APScheduler forecast alert checks every 30 minutes, twelve-hour city/band deduplication, email and Telegram adapters, and console dry-run by default.
+- PWA manifest/service worker, local Leaflet and Chart.js files, saved dashboard for offline viewing, responsive layout, dark mode, and Hindi/English UI selection.
+- FastAPI rate limits, configured CORS origins, structured HTTP logs, health diagnostics, Docker Compose, Alembic migrations, and GitHub Actions CI.
 
-## User manual
+## Run locally on Windows
 
-For step-by-step startup, dashboard controls, data-source labels, troubleshooting, and interpretation guidance, see the [User Manual](USER_MANUAL.md).
-
-## Run on Windows
-
-Open two PowerShell windows in the project directory.
-
-**Terminal 1 — FastAPI backend:**
+Open PowerShell in this project directory.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+alembic upgrade head
 python -m uvicorn backend.main:app --reload
 ```
 
-**Terminal 2 — frontend static server:**
+Open **http://127.0.0.1:8000**. The FastAPI process serves the frontend and API together. Interactive API docs are at **http://127.0.0.1:8000/docs** and health diagnostics at **http://127.0.0.1:8000/api/health**.
+
+If PowerShell blocks venv activation, use the venv interpreter directly:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload
+```
+
+Optionally, to edit/serve the vanilla frontend separately, run this in a second PowerShell window:
 
 ```powershell
 python -m http.server 5500 --directory frontend
 ```
 
-Open the frontend at http://127.0.0.1:5500. It calls the API at http://127.0.0.1:8000. The backend also serves the dashboard at http://127.0.0.1:8000 when run by itself. API documentation is at http://127.0.0.1:8000/docs.
+Then open **http://127.0.0.1:5500**. The example CORS list already allows both local origins. Browser geolocation and service workers require localhost/127.0.0.1 or HTTPS.
 
-Live Open-Meteo mode is enabled by default. Turn off **Live forecast** to choose synthetic demo data explicitly. If an individual city's external request fails or its data is outside the configured Heat Index range, the backend returns synthetic records and the UI displays a fallback banner and per-city source label. Live forecasts are model output, not ground observations.
+The first backend startup initializes the database tables as a convenience. Run `alembic upgrade head` before deployments or schema changes so migrations are applied in order. The local database is `heatshield.db` and is ignored by Git.
 
-If PowerShell blocks virtual-environment activation, use `\.venv\Scripts\python.exe -m pip install -r requirements.txt`, then `\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload`. In Terminal 2, run `\.venv\Scripts\python.exe -m http.server 5500 --directory frontend`.
+## Configuration
 
-## Project structure
+Copy `.env.example` to `.env`. Empty delivery credentials deliberately select console dry-run notifications. Do not commit `.env` or put secrets in frontend files.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | SQLAlchemy database. Default `sqlite:///./heatshield.db`; PostgreSQL URLs are supported. |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins. |
+| `RATE_LIMIT` | SlowAPI limit for public API routes, default `60/minute`. |
+| `PUBLIC_BASE_URL` | Public application URL embedded in unsubscribe confirmations. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP email delivery. All fields except port are required to enable it. |
+| `TELEGRAM_BOT_TOKEN` | Enables Telegram delivery; subscriber contact value must be the numeric chat ID. |
+| `HEATWAVE_THRESHOLDS_JSON` | Optional JSON override for the `plains`, `coastal`, and `hilly` indicator thresholds. Blank uses `backend/config.py`. |
+
+Example threshold override:
 
 ```text
-backend/       FastAPI API, weather adapter, schemas, risk and advisory modules
-frontend/      HTML, CSS, and JavaScript dashboard
-data/          Synthetic sample weather CSV
-tests/         Heat-index, risk-engine, and API tests
-app.py         Optional Streamlit prototype from the original beginner workflow
+HEATWAVE_THRESHOLDS_JSON={"plains":{"minimum_max_temp_c":40,"departure_c":4.5},"coastal":{"minimum_max_temp_c":37,"departure_c":4.5},"hilly":{"minimum_max_temp_c":30,"departure_c":4.5}}
 ```
 
-## API endpoints
+## Main API
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/health` | Service status and version |
-| `GET /api/locations` | Supported city-centre coordinates |
-| `GET /api/weather?city=Delhi` | Live weather records by default, source status, Heat Index, risk, and proxy |
-| `GET /api/forecast?city=Delhi` | Up to five days of live records for a location |
-| `GET /api/risks` | Live risk summary for all five example cities |
-| `GET /api/advisories?city=Delhi` | Informational recommendations for the calculated band |
-| `GET /api/dashboard?city=Delhi` | Consolidated dashboard response, live data by default |
-| `POST /api/scenario` | Backend Heat Index, risk band, and illustrative proxy for slider inputs |
-| `POST /api/refresh` | Clear the in-memory live-forecast cache |
+| `GET /api/health` | DB connectivity, scheduler state, and last known upstream status. |
+| `GET /api/locations` | Preset city coordinates. |
+| `GET /api/geocode?q=Delhi` | India-biased Open-Meteo place search. `/api/location-search` remains as an alias. |
+| `GET /api/weather?city=Delhi` | Forecast and calculations for a preset city; optional `latitude`, `longitude`, `name` select coordinates. |
+| `GET /api/forecast?city=Delhi` | Same response contract, with forecast records; accepts coordinates. |
+| `GET /api/dashboard?city=Delhi` | Consolidated forecast, risks, advisories; accepts coordinates and `language=en|hi`. |
+| `GET /api/location-dashboard?...` | Original custom-place route retained. |
+| `GET /api/risks?source=live` | Backend risk summary for the preset cities. |
+| `GET /api/advisories?city=Delhi&language=hi` | Backend risk band and localized guidance. |
+| `POST /api/scenario` | Backend Heat Index, project band, and WBGT estimate. Legacy `illustrative_proxy_*` response fields remain only for older clients. |
+| `POST /api/subscribe` | Store an email/Telegram subscription, location, language, and band threshold. |
+| `POST /api/unsubscribe` | Deactivate using JSON body `{"token":"..."}`. Email confirmation link opens `/static/unsubscribe.html`. |
+| `GET /api/alerts/history?city=Delhi` | Persistent forecast alert history. |
+| `POST /api/refresh` | Clear persistent forecast snapshots. |
 
-`source=live` is the API default; pass `source=demo` only when intentionally selecting synthetic examples. The API validates city, source, and scenario input ranges. Live forecasts are cached for ten minutes; refresh clears that cache. Weather responses include `temperature_c`, `humidity_pct`, `wind_kmh`, `solar_wm2`, `heat_index_c`, risk category, provider, retrieval timestamp, and source status.
+For custom coordinates, supply both latitude and longitude inside the supported India map area. Custom-place forecasts are live-only: a provider error is returned rather than substituting a different city's sample data.
 
-## Testing
+## Subscriptions and scheduled notifications
+
+The scheduler checks active subscribers every 30 minutes. It only evaluates live forecast responses; synthetic fallback records are skipped. It compares the current project risk band with each subscriber's selected threshold and deduplicates a city/band alert for twelve hours. Each alert includes its peak forecast time, temperature, humidity, wind, estimated WBGT, three precautions, and an explicit statement that it is not an official warning.
+
+With no credentials, a console dry-run is printed and recorded in `notification_log`; no email or Telegram message is sent. SMTP and Telegram delivery should be tested with credentials for a service/account you control. The scheduler is in-process: run a single application instance/worker to avoid duplicate scheduler jobs. PostgreSQL is preferable when deploying beyond a local demo.
+
+## Heat methods, source labels, and limitations
+
+- **NWS Heat Index:** combines air temperature and relative humidity and assumes shade and light wind. It does not incorporate solar radiation or wind.
+- **Estimated WBGT:** uses the outdoor 70/20/10 wet-bulb/globe/dry-bulb combination. This prototype uses Stull's psychrometric wet-bulb approximation and a simplified 150 mm black-sphere solar absorption, convection, and radiation balance for globe temperature. It is not the full Liljegren method or an instrument reading. Psychrometric wet bulb is not natural wet bulb; cloud, long-wave radiation, ground reflection, local shade, surface conditions, and globe setup are simplified or missing. Do not use this estimate for occupational work/rest decisions or as a medical measurement.
+- **Heatwave indicator:** configurable regional thresholds check forecast daily maximum temperature (default plains criterion 40°C) and can check departure from normal (4.5°C) only if that local input is provided. Open-Meteo forecast payloads used here do not include the local normal departure, so that criterion is unavailable in routine UI output. IMD declarations depend on station counts, geography, and persistence criteria. HeatShield only reports whether a configured input criterion is reached; it does not issue an IMD warning.
+- Project risk bands are demonstration thresholds. Sample CSV observations are synthetic. Open-Meteo values are model forecasts, not ground observations. Source labels and retrieval times are shown in the UI.
+- This is not an official warning, medical assessment, mortality prediction, or hospitalization forecast. A credible health-outcome model requires appropriate local health data, validation, and evaluation. Follow official local warnings and emergency guidance.
+- The UI shell, Leaflet, and Chart.js are bundled locally. Live Open-Meteo requests, geocoding, and OpenStreetMap tiles still require an internet connection. The service worker can retain a previously fetched dashboard; cached values are explicitly marked stale/offline.
+
+Method references: [Stull 2011 wet-bulb approximation](https://doi.org/10.1175/JAMC-D-11-0143.1), [NWS outdoor WBGT equation](https://www.weather.gov/ict/WBGT), [IMD heat-wave criteria](https://mausam.imd.gov.in/imd_latest/contents/pdf/pubbrochures/Heat%20Wave%20Warning%20Services.pdf), [Open-Meteo forecast API](https://open-meteo.com/en/docs), and [Open-Meteo geocoding API](https://open-meteo.com/en/docs/geocoding-api).
+
+## Docker
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Docker Compose persists the default SQLite database in a named volume. The container applies Alembic migrations before serving. Stop with `Ctrl+C`; stop and remove the container with `docker compose down` (the named volume remains).
+
+## Deploy to Render or Railway
+
+1. Push this repository to GitHub and create a Docker web service from the included `Dockerfile` (Render) or deploy using the included `docker-compose.yml` (Railway).
+2. Provision PostgreSQL and set `DATABASE_URL` to its connection URL. PostgreSQL URLs are adapted to the psycopg 3 SQLAlchemy driver.
+3. Set `PUBLIC_BASE_URL` to the HTTPS app URL; set `CORS_ORIGINS` to the exact frontend origin(s); set `RATE_LIMIT` appropriate to your demo.
+4. Optionally set SMTP or Telegram credentials in the host's secret manager. Leave them unset to retain console dry-run delivery.
+5. Deploy with one app process because APScheduler runs in the web process. Check `/api/health`, then `/docs`. Do not use ephemeral container storage for the database; use managed Postgres (or an explicitly persistent disk for a single-instance demo).
+6. Configure provider quotas/terms and monitor failed upstream state before showing the prototype.
+
+A production deployment needs operational monitoring, privacy/security review for contact data, a durable scheduler/worker strategy, and public-health validation beyond this college prototype.
+
+## Tests and CI
+
+Run the full test suite and lint checks from PowerShell:
 
 ```powershell
 python -m pytest -q
+ruff check backend tests
 ```
 
-The automated tests exercise unit conversions and Heat Index, risk thresholds, advisories, API health, forecast structure, city validation, scenario validation, external API failure fallback, unsupported weather fallback, and the five-location dashboard response. External API failure is mocked in the fallback tests.
-
-For a live HTTP check of each supported city while the backend is running:
-
-```powershell
-@('Delhi','Jaipur','Lucknow','Ahmedabad','Nagpur') | ForEach-Object {
-  Invoke-RestMethod "http://127.0.0.1:8000/api/weather?city=$_&source=live" |
-    Select-Object @{n='City';e={$_.location.city}}, source_status, provider, retrieved_at,
-      @{n='ForecastRecords';e={$_.records.Count}}, @{n='FirstAirTempC';e={$_.records[0].temperature_c}},
-      @{n='FirstHeatIndexC';e={$_.records[0].heat_index_c}}
-}
-```
-
-## Method and limitations
-
-The [National Weather Service Heat Index method](https://www.weather.gov/ctp/heat) combines air temperature and relative humidity and assumes shade and light wind. It does not incorporate solar radiation or measured wind. This demo caps scenario inputs at 44.4°C to avoid extrapolating its empirical calculation beyond the configured range. Sample values in `data/sample_weather.csv` are synthetic; they are not observations or forecasts. The map uses backend city forecast records and explicitly labels any fallback locations as synthetic.
-
-Risk bands are provisional project thresholds, not official Indian government warning thresholds. The solar/wind scenario adjustment uses simple unvalidated assumptions: up to +3°C from solar radiation (0.01°C per W/m²), and up to −1°C from wind above 5 km/h (0.05°C per km/h). It is an illustrative thermal-stress proxy and is not WBGT.
-
-This demo is not a medical assessment or official warning, and does not predict mortality, hospitalization, or individual health outcomes. A credible health-outcome model would require appropriate local health data, validation, and evaluation. Follow official local warnings and emergency guidance.
-
-Live weather comes from the [Open-Meteo Forecast API](https://open-meteo.com/en/docs) and represents model forecast output, not ground truth. The browser loads Leaflet/OpenStreetMap tiles and Chart.js from their public CDNs, so an internet connection is needed for the map tiles and charts. The API and synthetic demo data work locally without a weather API credential.
+The tests cover Heat Index and WBGT calculations, risk/heatwave thresholds, API response shape and validation, synthetic fallback behavior, geocoding/coordinate routes, persistent snapshot reuse, subscription/unsubscribe flow, notification content and deduplication, Hindi advisory output, translation key parity, and PWA/static asset routes. The GitHub Actions workflow runs pytest and Ruff. Open-Meteo failures are mocked in automated tests; test live behavior manually through the UI or API when internet is available.

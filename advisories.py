@@ -15,6 +15,16 @@ ADVISORIES = {
                 "Seek urgent medical help for signs of heat illness."],
 }
 
+ADVISORIES_HI = {
+    "Low": ["बाहरी गतिविधि के दौरान नियमित रूप से पानी पिएँ।"],
+    "Moderate": ["छाया में विराम लें और पानी पास रखें।", "बच्चों, बुज़ुर्गों और बाहर काम करने वालों का हाल पूछें।"],
+    "High": ["दिन के सबसे गर्म समय में कठिन गतिविधि सीमित करें।", "बाहरी काम के दौरान बार-बार छाया में विराम और पानी लें।", "जोखिम वाले लोगों का ध्यान रखें और स्थानीय स्वास्थ्य सलाह मानें।"],
+    "Very High": ["जहाँ संभव हो कठिन बाहरी गतिविधि से बचें।", "छायादार या ठंडी जगह पर रहें; कामगारों को विश्राम और पानी दें।", "आधिकारिक स्थानीय गर्मी चेतावनियों का पालन करें।"],
+    "Extreme": ["जहाँ संभव हो बाहर मेहनत से बचें और ठंडी जगह पर जाएँ।", "स्थानीय गर्मी-प्रतिक्रिया योजना और आधिकारिक निर्देशों का पालन करें।", "गर्मी से बीमारी के लक्षण हों तो तुरंत चिकित्सा सहायता लें।"],
+}
 
-def get_advisories(band: str) -> list[str]:
-    return ADVISORIES.get(band, ["Follow official local public-health guidance."])
+
+def get_advisories(band: str, language: str = "en") -> list[str]:
+    source = ADVISORIES_HI if language == "hi" else ADVISORIES
+    fallback = "स्थानीय आधिकारिक स्वास्थ्य सलाह का पालन करें।" if language == "hi" else "Follow official local public-health guidance."
+    return source.get(band, [fallback])
