@@ -17,6 +17,8 @@ python -m uvicorn backend.main:app --reload
 
 Open **http://127.0.0.1:8000**. Keep the terminal open while using the app. API documentation: **http://127.0.0.1:8000/docs**. If venv activation is blocked, use `\.venv\Scripts\python.exe` in place of `python` and `\.venv\Scripts\alembic.exe` for the migration command.
 
+Start alert scheduling in a second terminal with `python -m backend.worker`. The worker needs the same `.env` and database; Docker Compose starts the web and worker services together.
+
 The alternate frontend server is optional. In a second terminal, run `python -m http.server 5500 --directory frontend` and open **http://127.0.0.1:5500**; the `.env.example` CORS configuration allows this local origin.
 
 ## Navigation and controls
@@ -25,7 +27,7 @@ The alternate frontend server is optional. In a second terminal, run `python -m 
 - **Heat Risk Map:** choose one of Delhi, Jaipur, Lucknow, Ahmedabad, or Nagpur in the top location selector; use the search box for an Indian neighborhood or use browser location. Select a geocoder result to fetch that coordinate's own forecast. Map markers and the table use backend responses.
 - **Forecast Analysis:** inspect daily maxima for air temperature, estimated Heat Index, and estimated WBGT. Change the next-three/next-five-days view. Source and retrieval time appear above the chart.
 - **Public Health Advisories:** see backend recommendations for the selected location's calculated project band. Select English or Hindi from the top-bar language menu.
-- **Alerts Center:** view forecast-derived project alerts, subscribe with an email address or numeric Telegram chat ID, select a location and risk threshold, choose notification language, review alert history, or unsubscribe with the returned token.
+- **Alerts Center:** view forecast-derived project alerts, provide explicit consent, verify an email address or Telegram chat ID, select a location and risk threshold, choose notification language, review alert history, unsubscribe, or delete subscriber data.
 - **About & Methodology:** read calculation inputs, configured threshold assumptions, sources, and limits.
 
 The light/dark toggle and English/Hindi selection are saved in the browser. The language selector also requests Hindi advisories from the backend; new subscription messages use the language selected on the subscription form.
@@ -38,12 +40,14 @@ If internet/API access is lost after a dashboard has loaded, the app may display
 
 ## Subscribing and cancelling
 
-1. Open **Alerts Center** and enter an email address or Telegram numeric chat ID.
+1. Open **Alerts Center**, enter an email address or Telegram numeric chat ID, and check the consent box.
 2. Choose a preset city or the currently selected searched/geolocated place, a minimum risk band, and a notification language.
-3. Save the subscription. The returned unsubscribe token is shown in the page. The alert schedule checks every 30 minutes. When delivery credentials are absent, the job prints an explicit `[HEATSHIELD DRY RUN]` console entry and stores a notification-log record; it does not send a real message.
-4. Use **Unsubscribe** beside the token or the confirmation link sent with a real alert.
+3. Save the subscription. HeatShield sends a verification code to the selected contact; enter it within 30 minutes to activate alerts. Verification requires configured SMTP or Telegram delivery. The returned unsubscribe token is shown in the page and included in the verification message.
+4. Use **Unsubscribe** beside the token or the confirmation link sent with a real alert. Each alert link has a separate random capability; all active links for that subscription stop working after cancellation.
 
 A forecast risk band must be at or above the selected threshold. The same city/band alert is deduplicated for twelve hours. Synthetic fallback forecasts do not trigger scheduled alerts. SMTP and Telegram only send when correctly configured in `.env`; keep secrets out of Git and screenshots.
+
+Use **Delete my data** beside the unsubscribe control to delete the subscriber record and its notification-log rows. Unsubscribe only disables future alerts and retains the record until deletion. Existing subscriptions from before contact verification were deactivated by the migration; users need to subscribe and verify again.
 
 ## Reading estimates
 

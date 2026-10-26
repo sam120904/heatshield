@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import httpx
 from backend.main import app
 from backend import weather
@@ -26,10 +27,12 @@ def test_health_endpoint():
     response = client.get('/api/health')
     assert response.status_code == 200
     body = response.json()
-    assert body['status'] == 'ok'
+    assert body['status'] in {'ok', 'degraded'}
     assert body['database'] in {'connected', 'unavailable'}
     assert 'scheduler' in body
     assert body['upstream']['status'] in {'not_checked', 'ok', 'unavailable'}
+    assert client.get('/health/live').status_code == 200
+    assert client.get('/health/ready').status_code == 200
 
 
 def test_static_pwa_and_vendor_resources_are_served():
@@ -38,6 +41,9 @@ def test_static_pwa_and_vendor_resources_are_served():
     assert client.get('/icon.svg').status_code == 200
     assert client.get('/vendor/leaflet/leaflet.js').status_code == 200
     assert client.get('/vendor/chartjs/chart.umd.min.js').status_code == 200
+    unsubscribe_page = client.get('/static/unsubscribe.html?token=sample-token')
+    assert unsubscribe_page.headers['cache-control'] == 'no-store'
+    assert unsubscribe_page.headers['referrer-policy'] == 'no-referrer'
 
 
 def test_locations_and_forecast_shape():
@@ -123,30 +129,138 @@ def test_forecast_snapshots_are_persisted_and_reused_for_ten_minutes(monkeypatch
 
 def _clear_subscription_tables():
     from backend.database import SessionLocal
-    from backend.models import Alert, NotificationLog, Subscriber
+    from backend.models import Alert, NotificationJob, NotificationLog, Subscriber, SubscriberToken
     with SessionLocal() as session:
+        session.query(NotificationJob).delete()
+        session.query(SubscriberToken).delete()
         session.query(NotificationLog).delete()
         session.query(Alert).delete()
         session.query(Subscriber).delete()
         session.commit()
 
 
-def test_subscription_flow_and_validation():
+def test_subscription_flow_and_validation(monkeypatch):
+    verification_messages = []
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
     _clear_subscription_tables()
     response = asyncio.run(_post_json('/api/subscribe', {
         'name': 'Demo User', 'contact_type': 'email', 'contact_value': 'user@example.com',
-        'city': 'Delhi', 'language': 'en', 'threshold_band': 'High'}))
+        'city': 'Delhi', 'language': 'en', 'threshold_band': 'High', 'consent': True}))
     assert response.status_code == 201
     token = response.json()['unsubscribe_token']
     assert len(token) >= 32
+    assert response.json()['active'] is False
+    assert response.json()['verification_required'] is True
+    from backend.database import SessionLocal
+    from backend.models import Subscriber
+    with SessionLocal() as session:
+        subscriber = session.query(Subscriber).filter_by(id=response.json()['id']).one()
+        assert subscriber.unsubscribe_token_hash == hashlib.sha256(token.encode()).hexdigest()
+        assert subscriber.unsubscribe_token_hash != token
+        assert subscriber.consent_at is not None
+        assert subscriber.verified_at is None
+        assert subscriber.active is False
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    invalid_code = asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': response.json()['id'], 'code': 'wrong-code-that-is-long-enough-to-validate'}))
+    assert invalid_code.status_code == 404
+    verified = asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': response.json()['id'], 'code': code}))
+    assert verified.status_code == 200
+    assert verified.json()['active'] is True
+    replay = asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': response.json()['id'], 'code': code}))
+    assert replay.status_code == 404
     assert client.post('/api/unsubscribe') .status_code == 422
     result = asyncio.run(_post_json('/api/unsubscribe', {'token': token}))
     assert result.status_code == 200
     assert result.json()['status'] == 'unsubscribed'
     invalid = asyncio.run(_post_json('/api/subscribe', {
-        'contact_type': 'email', 'contact_value': 'bad-email', 'city': 'Delhi'}))
+        'contact_type': 'email', 'contact_value': 'bad-email', 'city': 'Delhi', 'consent': True}))
     assert invalid.status_code == 422
     _clear_subscription_tables()
+
+
+def test_subscription_requires_explicit_consent():
+    response = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'user@example.com', 'city': 'Delhi'}))
+    assert response.status_code == 422
+
+
+def test_subscription_requires_configured_verification_delivery(monkeypatch):
+    class DryRunNotifier:
+        channel = 'console'
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: DryRunNotifier())
+    _clear_subscription_tables()
+    response = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'user@example.com', 'city': 'Delhi', 'consent': True}))
+    assert response.status_code == 503
+    from backend.database import SessionLocal
+    from backend.models import Subscriber
+    with SessionLocal() as session:
+        assert session.query(Subscriber).count() == 0
+
+
+def test_verified_subscription_can_be_deleted_with_capability(monkeypatch):
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            return 'sent'
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'delete@example.com', 'city': 'Delhi', 'consent': True}))
+    assert created.status_code == 201
+    removed = asyncio.run(_post_json('/api/delete-subscription', {'token': created.json()['unsubscribe_token']}))
+    assert removed.status_code == 200
+    assert removed.json()['status'] == 'deleted'
+    from backend.database import SessionLocal
+    from backend.models import Subscriber
+    with SessionLocal() as session:
+        assert session.query(Subscriber).count() == 0
+
+
+def test_expired_contact_verification_is_rejected(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    messages = []
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            messages.append(message)
+            return 'sent'
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'expired@example.com', 'city': 'Delhi', 'consent': True}))
+    from backend.database import SessionLocal
+    from backend.models import Subscriber
+    with SessionLocal() as session:
+        row = session.get(Subscriber, created.json()['subscriber_id'])
+        row.verification_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        session.commit()
+    code = messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    response = asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['subscriber_id'], 'code': code}))
+    assert response.status_code == 410
+
+
+def test_cache_refresh_requires_admin_token(monkeypatch):
+    from backend.settings import settings
+    monkeypatch.setattr(settings, 'admin_api_token', 'test-admin-secret')
+    assert client.post('/api/refresh').status_code == 404
+
+    async def authorized_refresh():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as api_client:
+            return await api_client.post('/api/refresh', headers={'X-Admin-Token': 'test-admin-secret'})
+
+    response = asyncio.run(authorized_refresh())
+    assert response.status_code == 200
 
 
 def test_scheduler_creates_one_alert_and_notifies_each_subscriber_once(monkeypatch):
@@ -154,32 +268,54 @@ def test_scheduler_creates_one_alert_and_notifies_each_subscriber_once(monkeypat
     from backend.database import SessionLocal
     from backend.models import Alert, NotificationLog
     _clear_subscription_tables()
+    verification_messages = []
+
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
     created = asyncio.run(_post_json('/api/subscribe', {
         'contact_type': 'email', 'contact_value': 'alerts@example.com', 'city': 'Delhi',
-        'language': 'en', 'threshold_band': 'High'}))
+        'language': 'en', 'threshold_band': 'High', 'consent': True}))
     assert created.status_code == 201
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    verified = asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['id'], 'code': code}))
+    assert verified.status_code == 200
     peak = {'time': '2026-01-01T15:00:00+05:30', 'temperature_c': 41.0,
             'humidity_pct': 60.0, 'wind_kmh': 5.0, 'wbgt_estimate_c': 35.2}
     forecast_data = {'source_status': 'live forecast', 'records': [
         {'heat_index_c': 42.0, **peak}, {'heat_index_c': 40.0, **peak}]}
     monkeypatch.setattr(scheduler, 'get_city_weather', lambda city, source: forecast_data)
     sent = []
+
     class TestNotifier:
         channel = 'test'
         def send(self, recipient, subject, message):
             sent.append((recipient, subject, message))
             return 'sent'
-    monkeypatch.setattr(scheduler, 'notifier_for', lambda kind: TestNotifier())
+
+    monkeypatch.setattr(scheduler, 'notifier_for', lambda _kind: TestNotifier())
     first = scheduler.run_alert_check()
     second = scheduler.run_alert_check()
     assert first['alerts_created'] == 1
-    assert first['notifications_sent'] == 1
+    assert first['notifications_queued'] == 1
     assert second['alerts_created'] == 0
-    assert second['notifications_sent'] == 0
+    assert second['notifications_queued'] == 0
+    delivery = scheduler.process_notification_jobs(worker_id='test-worker')
+    assert delivery['notifications_sent'] == 1
+    assert scheduler.process_notification_jobs(worker_id='test-worker')['jobs_processed'] == 0
     assert len(sent) == 1
     assert 'Peak forecast time' in sent[0][2]
     assert '3. Check on children' in sent[0][2]
     assert 'This is not an official warning' in sent[0][2]
+    delivered_unsubscribe_token = sent[0][2].rsplit('token=', 1)[1]
+    assert len(delivered_unsubscribe_token) >= 32
+    cancelled = asyncio.run(_post_json('/api/unsubscribe', {'token': delivered_unsubscribe_token}))
+    assert cancelled.status_code == 200
     with SessionLocal() as session:
         assert session.query(Alert).count() == 1
         assert session.query(NotificationLog).count() == 1
@@ -188,6 +324,222 @@ def test_scheduler_creates_one_alert_and_notifies_each_subscriber_once(monkeypat
     assert history.json()[0]['band'] == 'Very High'
     _clear_subscription_tables()
 
+
+def test_notification_job_retries_transient_failure_then_succeeds(monkeypatch):
+    from datetime import datetime, timezone
+    import requests
+    from backend import scheduler
+    from backend.database import SessionLocal
+    from backend.models import Alert, NotificationJob, NotificationLog, Subscriber
+    verification_messages = []
+
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'retry@example.com', 'city': 'Delhi', 'consent': True}))
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    assert asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['id'], 'code': code})).status_code == 200
+    with SessionLocal() as session:
+        subscriber = session.query(Subscriber).filter_by(id=created.json()['id']).one()
+        alert = Alert(city='Delhi', band='High', message='Test alert', dedupe_key='retry-test')
+        session.add(alert)
+        session.flush()
+        session.add(NotificationJob(subscriber_id=subscriber.id, alert_id=alert.id,
+                                    status='queued', available_at=datetime.now(timezone.utc)))
+        session.commit()
+    attempts = []
+
+    class FlakyNotifier:
+        channel = 'test'
+        def send(self, recipient, subject, message):
+            attempts.append(message)
+            if len(attempts) == 1:
+                raise requests.Timeout('simulated timeout')
+            return 'sent'
+
+    monkeypatch.setattr(scheduler, 'notifier_for', lambda _kind: FlakyNotifier())
+    first = scheduler.process_notification_jobs(worker_id='retry-test-worker')
+    assert first['jobs_retried'] == 1
+    with SessionLocal() as session:
+        job = session.query(NotificationJob).one()
+        assert job.status == 'queued'
+        job.available_at = datetime.now(timezone.utc)
+        session.commit()
+    second = scheduler.process_notification_jobs(worker_id='retry-test-worker')
+    assert second['notifications_sent'] == 1
+    assert len(attempts) == 2
+    with SessionLocal() as session:
+        job = session.query(NotificationJob).one()
+        assert job.status == 'sent'
+        assert job.attempt_count == 2
+        assert session.query(NotificationLog).count() == 2
+    _clear_subscription_tables()
+
+
+def test_two_workers_do_not_claim_the_same_notification_job(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from threading import Event
+    from backend import scheduler
+    from backend.database import SessionLocal
+    from backend.models import Alert, NotificationJob, Subscriber
+    verification_messages = []
+
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'parallel@example.com', 'city': 'Delhi', 'consent': True}))
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    assert asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['id'], 'code': code})).status_code == 200
+    with SessionLocal() as session:
+        subscriber = session.query(Subscriber).filter_by(id=created.json()['id']).one()
+        alert = Alert(city='Delhi', band='High', message='Concurrency alert', dedupe_key='concurrency-test')
+        session.add(alert)
+        session.flush()
+        session.add(NotificationJob(subscriber_id=subscriber.id, alert_id=alert.id,
+                                    status='queued', available_at=datetime.now(timezone.utc)))
+        session.commit()
+    entered = Event()
+    release = Event()
+    sends = []
+
+    class BlockingNotifier:
+        channel = 'test'
+        def send(self, recipient, subject, message):
+            sends.append(message)
+            entered.set()
+            assert release.wait(timeout=5)
+            return 'sent'
+
+    monkeypatch.setattr(scheduler, 'notifier_for', lambda _kind: BlockingNotifier())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(scheduler.process_notification_jobs, 'worker-a')
+        assert entered.wait(timeout=5)
+        second = pool.submit(scheduler.process_notification_jobs, 'worker-b')
+        assert second.result(timeout=5)['jobs_processed'] == 0
+        release.set()
+        assert first.result(timeout=5)['notifications_sent'] == 1
+    assert len(sends) == 1
+    _clear_subscription_tables()
+
+
+def test_expired_worker_lease_is_recovered(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from backend import scheduler
+    from backend.database import SessionLocal
+    from backend.models import Alert, NotificationJob, Subscriber
+    verification_messages = []
+
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'lease@example.com', 'city': 'Delhi', 'consent': True}))
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    assert asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['id'], 'code': code})).status_code == 200
+    with SessionLocal() as session:
+        subscriber = session.query(Subscriber).filter_by(id=created.json()['id']).one()
+        alert = Alert(city='Delhi', band='High', message='Lease recovery', dedupe_key='lease-test')
+        session.add(alert)
+        session.flush()
+        session.add(NotificationJob(subscriber_id=subscriber.id, alert_id=alert.id,
+                                    status='processing', attempt_count=1,
+                                    available_at=datetime.now(timezone.utc),
+                                    lease_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+                                    claimed_by='crashed-worker'))
+        session.commit()
+    sends = []
+
+    class TestNotifier:
+        channel = 'test'
+        def send(self, recipient, subject, message):
+            sends.append(message)
+            return 'sent'
+
+    monkeypatch.setattr(scheduler, 'notifier_for', lambda _kind: TestNotifier())
+    result = scheduler.process_notification_jobs(worker_id='recovery-worker')
+    assert result['notifications_sent'] == 1
+    assert len(sends) == 1
+    with SessionLocal() as session:
+        job = session.query(NotificationJob).one()
+        assert job.status == 'sent'
+        assert job.attempt_count == 2
+    _clear_subscription_tables()
+
+
+def test_failed_notification_jobs_are_admin_retriable(monkeypatch):
+    from datetime import datetime, timezone
+    from backend.database import SessionLocal
+    from backend.models import Alert, NotificationJob, Subscriber
+    from backend.settings import settings
+    verification_messages = []
+
+    class VerificationNotifier:
+        channel = 'email'
+        def send(self, recipient, subject, message):
+            verification_messages.append(message)
+            return 'sent'
+
+    monkeypatch.setattr('backend.main.notifier_for', lambda _kind: VerificationNotifier())
+    _clear_subscription_tables()
+    created = asyncio.run(_post_json('/api/subscribe', {
+        'contact_type': 'email', 'contact_value': 'admin-retry@example.com', 'city': 'Delhi', 'consent': True}))
+    code = verification_messages[0].split('code is ', 1)[1].split('.', 1)[0]
+    assert asyncio.run(_post_json('/api/verify', {
+        'subscriber_id': created.json()['id'], 'code': code})).status_code == 200
+    with SessionLocal() as session:
+        subscriber = session.query(Subscriber).filter_by(id=created.json()['id']).one()
+        alert = Alert(city='Delhi', band='High', message='Admin retry', dedupe_key='admin-retry-test')
+        session.add(alert)
+        session.flush()
+        session.add(NotificationJob(subscriber_id=subscriber.id, alert_id=alert.id,
+                                    status='failed', attempt_count=5,
+                                    available_at=datetime.now(timezone.utc), last_error='ValueError'))
+        session.commit()
+    monkeypatch.setattr(settings, 'admin_api_token', 'test-admin-secret')
+
+    async def admin_request(method, path, authorized):
+        transport = httpx.ASGITransport(app=app)
+        headers = {'X-Admin-Token': 'test-admin-secret'} if authorized else {}
+        async with httpx.AsyncClient(transport=transport, base_url='http://test') as api_client:
+            return await api_client.request(method, path, headers=headers)
+
+    assert asyncio.run(admin_request('GET', '/api/notifications/status', False)).status_code == 404
+    status = asyncio.run(admin_request('GET', '/api/notifications/status', True))
+    assert status.status_code == 200
+    assert status.json()['jobs_by_status']['failed'] == 1
+    retry = asyncio.run(admin_request('POST', '/api/notifications/retry-failed', True))
+    assert retry.status_code == 200
+    assert retry.json()['requeued'] == 1
+    _clear_subscription_tables()
+
+
+def test_console_dry_run_redacts_recipient(capsys):
+    from backend.notifications import ConsoleNotifier
+    ConsoleNotifier().send('person@example.com', 'Forecast alert', 'Body')
+    output = capsys.readouterr().out
+    assert 'person@example.com' not in output
+    assert '[HEATSHIELD DRY RUN]' in output
 
 async def _post_json(path, payload):
     transport = httpx.ASGITransport(app=app)

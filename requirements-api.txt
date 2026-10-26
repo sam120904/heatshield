@@ -1,0 +1,11 @@
+# Runtime-only dependencies for FastAPI web and alert-worker containers.
+pandas
+requests
+fastapi
+uvicorn[standard]
+SQLAlchemy>=2.0,<3
+alembic>=1.13,<2
+APScheduler>=3.10,<4
+pydantic-settings>=2.2,<3
+slowapi>=0.1.9,<1
+psycopg[binary]>=3.1,<4

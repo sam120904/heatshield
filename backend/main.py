@@ -1,8 +1,9 @@
 from pathlib import Path
 from contextlib import asynccontextmanager
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import secrets
-from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -13,11 +14,11 @@ from weather import search_locations
 from .advisories import get_advisories
 from .schemas import Location, WeatherResponse
 from .schemas import ScenarioInput, ScenarioOutput
-from .schemas import SubscribeInput, UnsubscribeInput
+from .schemas import SubscribeInput, UnsubscribeInput, VerifySubscriptionInput
 from .database import SessionLocal, init_db, engine
-from .models import Subscriber, Alert
-from sqlalchemy import select
-from .scheduler import run_alert_check
+from .models import Subscriber, SubscriberToken, NotificationLog, NotificationJob, WorkerHeartbeat, Alert
+from sqlalchemy import select, update, func
+from .notifications import notifier_for
 from .heat_index import heat_index_c
 from .risk_engine import risk_band, illustrative_proxy, estimated_wbgt
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,8 +31,9 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from .settings import settings
 from .weather import UPSTREAM_STATE
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
-alert_scheduler = BackgroundScheduler(timezone="UTC")
 limiter = Limiter(key_func=get_remote_address, default_limits=[settings.rate_limit])
 logger = logging.getLogger("heatshield.http")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -40,15 +42,7 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
-    if not alert_scheduler.running:
-        alert_scheduler.add_job(run_alert_check, "interval", minutes=30,
-                                id="heatshield-alert-check", replace_existing=True)
-        alert_scheduler.start()
-    try:
-        yield
-    finally:
-        if alert_scheduler.running:
-            alert_scheduler.shutdown(wait=False)
+    yield
 
 
 app = FastAPI(title="HeatShield API", version="1.0.0",
@@ -62,13 +56,17 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
 @app.middleware("http")
 async def structured_request_log(request: Request, call_next):
     response = await call_next(request)
+    if request.url.path == "/static/unsubscribe.html":
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
     logger.info(json.dumps({"event": "http_request", "method": request.method,
-                            "path": request.url.path, "status": response.status_code,
-                            "client": request.client.host if request.client else None}))
+                            "path": request.url.path, "status": response.status_code}))
     return response
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 app.mount("/vendor", StaticFiles(directory=FRONTEND / "vendor"), name="vendor")
+CONSENT_POLICY_VERSION = "2026-10"
+VERIFICATION_TTL = timedelta(minutes=30)
 
 
 def _city_or_404(city: str) -> None:
@@ -115,10 +113,43 @@ def health():
         database_status = "connected"
     except Exception:
         database_status = "unavailable"
-    return {"status": "ok", "version": app.version,
+    try:
+        with SessionLocal() as session:
+            heartbeat = session.get(WorkerHeartbeat, "alert-worker") if database_status == "connected" else None
+    except Exception:
+        heartbeat = None
+        database_status = "unavailable"
+    worker_status = "missing"
+    if heartbeat is not None:
+        last_seen = heartbeat.last_seen_at
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        worker_status = "running" if (datetime.now(timezone.utc) - last_seen).total_seconds() <= 120 else "stale"
+    return {"status": "ok" if database_status == "connected" else "degraded", "version": app.version,
             "database": database_status,
-            "scheduler": "running" if alert_scheduler.running else "stopped (ASGI test or startup pending)",
+            "scheduler": worker_status,
             "upstream": dict(UPSTREAM_STATE)}
+
+
+@app.get("/health/live", include_in_schema=False)
+def liveness():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready", include_in_schema=False)
+def readiness():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+            current_revision = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        migration_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        migration_config.set_main_option(
+            "script_location", str(Path(__file__).resolve().parents[1] / "migrations"))
+        if current_revision != ScriptDirectory.from_config(migration_config).get_current_head():
+            raise RuntimeError("Database schema is not at the current revision")
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable or migrations are not current") from None
+    return {"status": "ready"}
 
 
 @app.get("/api/locations", response_model=list[Location])
@@ -274,8 +305,55 @@ def scenario(request: Request, inputs: ScenarioInput):
 @app.post("/api/refresh")
 @limiter.limit(settings.rate_limit)
 def refresh(request: Request):
+    _require_admin(request)
     clear_cache()
     return {"status": "refreshed", "message": "Weather cache cleared; next live request will refresh."}
+
+
+def _require_admin(request: Request) -> None:
+    supplied = request.headers.get("X-Admin-Token", "")
+    if not settings.admin_api_token or not hmac.compare_digest(supplied, settings.admin_api_token):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@app.get("/api/notifications/status")
+@limiter.limit(settings.rate_limit)
+def notification_status(request: Request):
+    _require_admin(request)
+    with SessionLocal() as session:
+        counts = dict(session.query(NotificationJob.status, func.count(NotificationJob.id))
+                      .group_by(NotificationJob.status).all())
+        oldest = session.scalar(select(func.min(NotificationJob.created_at)).where(
+            NotificationJob.status == "queued"))
+        heartbeat = session.get(WorkerHeartbeat, "alert-worker")
+    age_seconds = None
+    if oldest is not None:
+        if oldest.tzinfo is None:
+            oldest = oldest.replace(tzinfo=timezone.utc)
+        age_seconds = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
+    worker_age = None
+    if heartbeat is not None:
+        last_seen = heartbeat.last_seen_at
+        if last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        worker_age = max(0, int((datetime.now(timezone.utc) - last_seen).total_seconds()))
+    return {"jobs_by_status": counts, "oldest_queued_age_seconds": age_seconds,
+            "worker_heartbeat_age_seconds": worker_age}
+
+
+@app.post("/api/notifications/retry-failed")
+@limiter.limit(settings.rate_limit)
+def retry_failed_notifications(request: Request):
+    _require_admin(request)
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as session:
+        result = session.execute(update(NotificationJob).where(
+            NotificationJob.status == "failed").values(
+                status="queued", attempt_count=0, available_at=now,
+                lease_expires_at=None, claimed_by=None, last_error=None,
+                updated_at=now))
+        session.commit()
+    return {"requeued": result.rowcount or 0}
 
 
 @app.post("/api/subscribe", status_code=201)
@@ -284,26 +362,122 @@ def subscribe(request: Request, payload: SubscribeInput):
     if payload.latitude is None and payload.city not in CITIES:
         raise HTTPException(status_code=422, detail="Choose a supported city or include coordinates for a searched place.")
     token = secrets.token_urlsafe(32)
-    subscriber = Subscriber(**payload.model_dump(), unsubscribe_token=token)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    verification_code = secrets.token_urlsafe(32)
+    verification_hash = hashlib.sha256(verification_code.encode("utf-8")).hexdigest()
+    subscriber_data = payload.model_dump(exclude={"consent"})
+    subscriber_data["contact_value"] = payload.contact_value.strip().lower() if payload.contact_type == "email" else payload.contact_value.strip()
+    subscriber = Subscriber(**subscriber_data, active=False, unsubscribe_token_hash=token_hash,
+                            consent_at=datetime.now(timezone.utc),
+                            consent_policy_version=CONSENT_POLICY_VERSION,
+                            verification_token_hash=verification_hash,
+                            verification_expires_at=datetime.now(timezone.utc) + VERIFICATION_TTL)
     with SessionLocal() as session:
         session.add(subscriber)
         session.commit()
         session.refresh(subscriber)
         subscriber_id = subscriber.id
-    return {"id": subscriber_id, "active": True, "unsubscribe_token": token,
-            "unsubscribe_endpoint": "/api/unsubscribe", "message": "Subscription saved. Notifications use dry-run console unless delivery credentials are configured."}
+    notifier = notifier_for(payload.contact_type)
+    if notifier.channel == "console":
+        with SessionLocal() as session:
+            session.delete(session.get(Subscriber, subscriber_id))
+            session.commit()
+        raise HTTPException(status_code=503, detail="Contact verification delivery is not configured.")
+    try:
+        notifier.send(subscriber_data["contact_value"], "Verify your HeatShield alert subscription",
+                      f"Your verification code is {verification_code}. It expires in 30 minutes. "
+                      "If you did not request alerts, ignore this message. To cancel the pending "
+                      f"subscription, open {settings.public_base_url.rstrip('/')}/static/unsubscribe.html?token={token}.")
+    except Exception as error:
+        with SessionLocal() as session:
+            session.delete(session.get(Subscriber, subscriber_id))
+            session.commit()
+        logger.warning(json.dumps({"event": "subscription_verification_delivery_failed",
+                                  "subscriber_id": subscriber_id, "error": type(error).__name__}))
+        raise HTTPException(status_code=502, detail="Verification message could not be delivered.") from error
+    return {"id": subscriber_id, "active": False, "unsubscribe_token": token,
+            "verification_required": True, "subscriber_id": subscriber_id,
+            "unsubscribe_endpoint": "/api/unsubscribe",
+            "message": "Check your contact method for a verification code. The subscription is inactive until verified."}
+
+
+@app.post("/api/verify")
+@limiter.limit(settings.rate_limit)
+def verify_subscription(request: Request, payload: VerifySubscriptionInput):
+    code_hash = hashlib.sha256(payload.code.encode("utf-8")).hexdigest()
+    with SessionLocal() as session:
+        subscriber = session.get(Subscriber, payload.subscriber_id)
+        if (subscriber is None or subscriber.active or subscriber.verified_at is not None
+                or subscriber.verification_token_hash is None
+                or not hmac.compare_digest(subscriber.verification_token_hash, code_hash)):
+            raise HTTPException(status_code=404, detail="Verification request was not found.")
+        expires = subscriber.verification_expires_at
+        if expires is None:
+            raise HTTPException(status_code=404, detail="Verification request was not found.")
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=410, detail="Verification code expired. Subscribe again to request a new one.")
+        subscriber.active = True
+        subscriber.verified_at = datetime.now(timezone.utc)
+        subscriber.verification_token_hash = None
+        subscriber.verification_expires_at = None
+        session.commit()
+    return {"status": "verified", "active": True}
 
 
 @app.post("/api/unsubscribe")
 @limiter.limit(settings.rate_limit)
 def unsubscribe(request: Request, payload: UnsubscribeInput):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     with SessionLocal() as session:
-        subscriber = session.scalar(select(Subscriber).where(Subscriber.unsubscribe_token == payload.token))
+        subscriber = session.scalar(select(Subscriber).where(
+            Subscriber.unsubscribe_token_hash == token_hash))
+        # Compatibility for databases not yet migrated by Alembic: accept and immediately
+        # replace a pre-migration plaintext token so its existing unsubscribe link still works.
+        if subscriber is None:
+            subscriber = session.scalar(select(Subscriber).where(
+                Subscriber.unsubscribe_token_hash == payload.token))
+            if subscriber is not None:
+                subscriber.unsubscribe_token_hash = token_hash
+                session.flush()
+        if subscriber is None:
+            issued = session.scalar(select(SubscriberToken).where(SubscriberToken.token_hash == token_hash))
+            if issued is not None:
+                subscriber = session.get(Subscriber, issued.subscriber_id)
         if not subscriber:
             raise HTTPException(status_code=404, detail="Subscription token was not found.")
         subscriber.active = False
+        session.execute(update(NotificationJob).where(
+            NotificationJob.subscriber_id == subscriber.id,
+            NotificationJob.status == "queued").values(
+                status="cancelled", last_error="subscriber_unsubscribed",
+                claimed_by=None, lease_expires_at=None,
+                updated_at=datetime.now(timezone.utc)))
         session.commit()
     return {"status": "unsubscribed"}
+
+
+@app.post("/api/delete-subscription")
+@limiter.limit(settings.rate_limit)
+def delete_subscription(request: Request, payload: UnsubscribeInput):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    with SessionLocal() as session:
+        subscriber = session.scalar(select(Subscriber).where(
+            Subscriber.unsubscribe_token_hash == token_hash))
+        issued = None
+        if subscriber is None:
+            issued = session.scalar(select(SubscriberToken).where(SubscriberToken.token_hash == token_hash))
+            if issued is not None:
+                subscriber = session.get(Subscriber, issued.subscriber_id)
+        if subscriber is None:
+            raise HTTPException(status_code=404, detail="Subscription token was not found.")
+        session.query(SubscriberToken).filter_by(subscriber_id=subscriber.id).delete()
+        session.query(NotificationJob).filter_by(subscriber_id=subscriber.id).delete()
+        session.query(NotificationLog).filter_by(subscriber_id=subscriber.id).delete()
+        session.delete(subscriber)
+        session.commit()
+    return {"status": "deleted"}
 
 
 @app.get("/api/alerts/history")

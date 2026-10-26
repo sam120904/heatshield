@@ -9,7 +9,7 @@ class ConsoleNotifier:
     channel = "console"
 
     def send(self, recipient: str, subject: str, message: str) -> str:
-        print(f"[HEATSHIELD DRY RUN] To: {recipient}\n{subject}\n{message}")
+        print(f"[HEATSHIELD DRY RUN] Delivery suppressed\n{subject}\n{message}")
         return "dry-run-console"
 
 

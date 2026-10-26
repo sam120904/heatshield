@@ -57,9 +57,12 @@ class SubscribeInput(BaseModel):
     longitude: float | None = Field(default=None, ge=68, le=97.5)
     language: Literal["en", "hi"] = "en"
     threshold_band: Literal["Moderate", "High", "Very High", "Extreme"] = "High"
+    consent: bool = False
 
     @model_validator(mode="after")
     def validate_subscription(self):
+        if not self.consent:
+            raise ValueError("Consent is required to receive forecast alerts.")
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("Provide both latitude and longitude, or neither.")
         if self.contact_type == "email" and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", self.contact_value):
@@ -71,3 +74,8 @@ class SubscribeInput(BaseModel):
 
 class UnsubscribeInput(BaseModel):
     token: str = Field(min_length=32, max_length=128)
+
+
+class VerifySubscriptionInput(BaseModel):
+    subscriber_id: int = Field(gt=0)
+    code: str = Field(min_length=32, max_length=128)

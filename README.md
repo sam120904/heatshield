@@ -28,6 +28,8 @@ python -m uvicorn backend.main:app --reload
 
 Open **http://127.0.0.1:8000**. The FastAPI process serves the frontend and API together. Interactive API docs are at **http://127.0.0.1:8000/docs** and health diagnostics at **http://127.0.0.1:8000/api/health**.
 
+For the complete local setup, run the alert worker in a second terminal with `python -m backend.worker`; Docker Compose starts both services automatically.
+
 If PowerShell blocks venv activation, use the venv interpreter directly:
 
 ```powershell
@@ -45,17 +47,18 @@ python -m http.server 5500 --directory frontend
 
 Then open **http://127.0.0.1:5500**. The example CORS list already allows both local origins. Browser geolocation and service workers require localhost/127.0.0.1 or HTTPS.
 
-The first backend startup initializes the database tables as a convenience. Run `alembic upgrade head` before deployments or schema changes so migrations are applied in order. The local database is `heatshield.db` and is ignored by Git.
+The backend initializes missing tables at startup as a local convenience. Existing databases must be upgraded with `alembic upgrade head` before the new app version starts; the local database is `heatshield.db` and is ignored by Git.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Empty delivery credentials deliberately select console dry-run notifications. Do not commit `.env` or put secrets in frontend files.
+Copy `.env.example` to `.env`. Empty delivery credentials select console dry-run for scheduled alerts, but new subscriptions require a configured email or Telegram provider for contact verification. Do not commit `.env` or put secrets in frontend files.
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | SQLAlchemy database. Default `sqlite:///./heatshield.db`; PostgreSQL URLs are supported. |
 | `CORS_ORIGINS` | Comma-separated allowed browser origins. |
 | `RATE_LIMIT` | SlowAPI limit for public API routes, default `60/minute`. |
+| `ADMIN_API_TOKEN` | Optional operator secret required by `POST /api/refresh`. Leave unset to disable cache refresh. |
 | `PUBLIC_BASE_URL` | Public application URL embedded in unsubscribe confirmations. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP email delivery. All fields except port are required to enable it. |
 | `TELEGRAM_BOT_TOKEN` | Enables Telegram delivery; subscriber contact value must be the numeric chat ID. |
@@ -71,7 +74,9 @@ HEATWAVE_THRESHOLDS_JSON={"plains":{"minimum_max_temp_c":40,"departure_c":4.5},"
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/health` | DB connectivity, scheduler state, and last known upstream status. |
+| `GET /api/health` | Database connectivity and last known upstream status. |
+| `GET /health/live` | Process liveness probe. |
+| `GET /health/ready` | Database-backed readiness probe (503 when unavailable). |
 | `GET /api/locations` | Preset city coordinates. |
 | `GET /api/geocode?q=Delhi` | India-biased Open-Meteo place search. `/api/location-search` remains as an alias. |
 | `GET /api/weather?city=Delhi` | Forecast and calculations for a preset city; optional `latitude`, `longitude`, `name` select coordinates. |
@@ -81,10 +86,14 @@ HEATWAVE_THRESHOLDS_JSON={"plains":{"minimum_max_temp_c":40,"departure_c":4.5},"
 | `GET /api/risks?source=live` | Backend risk summary for the preset cities. |
 | `GET /api/advisories?city=Delhi&language=hi` | Backend risk band and localized guidance. |
 | `POST /api/scenario` | Backend Heat Index, project band, and WBGT estimate. Legacy `illustrative_proxy_*` response fields remain only for older clients. |
-| `POST /api/subscribe` | Store an email/Telegram subscription, location, language, and band threshold. |
+| `POST /api/subscribe` | Record explicit consent and start email/Telegram contact verification. Requires configured delivery credentials. |
+| `POST /api/verify` | Verify the one-time contact code before enabling notifications. |
 | `POST /api/unsubscribe` | Deactivate using JSON body `{"token":"..."}`. Email confirmation link opens `/static/unsubscribe.html`. |
+| `POST /api/delete-subscription` | Delete a subscriber and associated notification logs using the unsubscribe token. |
+| `GET /api/notifications/status` | Operator-only queue counts and oldest queued age; requires `X-Admin-Token`. |
+| `POST /api/notifications/retry-failed` | Operator-only reset of terminal failed jobs; requires `X-Admin-Token`. |
 | `GET /api/alerts/history?city=Delhi` | Persistent forecast alert history. |
-| `POST /api/refresh` | Clear persistent forecast snapshots. |
+| `POST /api/refresh` | Operator-only cache refresh; requires `X-Admin-Token` matching `ADMIN_API_TOKEN`. Disabled if no token is configured. |
 
 For custom coordinates, supply both latitude and longitude inside the supported India map area. Custom-place forecasts are live-only: a provider error is returned rather than substituting a different city's sample data.
 
@@ -92,7 +101,7 @@ For custom coordinates, supply both latitude and longitude inside the supported 
 
 The scheduler checks active subscribers every 30 minutes. It only evaluates live forecast responses; synthetic fallback records are skipped. It compares the current project risk band with each subscriber's selected threshold and deduplicates a city/band alert for twelve hours. Each alert includes its peak forecast time, temperature, humidity, wind, estimated WBGT, three precautions, and an explicit statement that it is not an official warning.
 
-With no credentials, a console dry-run is printed and recorded in `notification_log`; no email or Telegram message is sent. SMTP and Telegram delivery should be tested with credentials for a service/account you control. The scheduler is in-process: run a single application instance/worker to avoid duplicate scheduler jobs. PostgreSQL is preferable when deploying beyond a local demo.
+With no delivery credentials, a console dry-run is printed for scheduled alert delivery; no email or Telegram alert is sent, and new subscriptions cannot be activated without contact verification. Unsubscribe capabilities and verification codes are SHA-256 hashed at rest. Run `alembic upgrade head` to migrate existing unsubscribe capabilities without invalidating their links. The separate `alert-worker` evaluates forecasts and processes a database-backed notification queue. Jobs use unique subscriber/alert keys, atomic claiming, five-minute leases, up to five attempts with exponential backoff and jitter, and provider `Retry-After` handling. A provider may accept a message before a timeout, so retrying an ambiguous failure can still duplicate a delivery. Use PostgreSQL for multi-instance deployments; SQLite is for local/single-host use.
 
 ## Heat methods, source labels, and limitations
 
@@ -116,14 +125,16 @@ Docker Compose persists the default SQLite database in a named volume. The conta
 
 ## Deploy to Render or Railway
 
-1. Push this repository to GitHub and create a Docker web service from the included `Dockerfile` (Render) or deploy using the included `docker-compose.yml` (Railway).
-2. Provision PostgreSQL and set `DATABASE_URL` to its connection URL. PostgreSQL URLs are adapted to the psycopg 3 SQLAlchemy driver.
+1. Push this repository to GitHub and create a Docker web service from the included `Dockerfile` plus a background worker using the same image and command `python -m backend.worker` (Render), or deploy using the included `docker-compose.yml` (Railway).
+2. Provision PostgreSQL and set `DATABASE_URL` to its connection URL on both services. PostgreSQL URLs are adapted to the psycopg 3 SQLAlchemy driver. Keep exactly one `alert-worker` replica.
 3. Set `PUBLIC_BASE_URL` to the HTTPS app URL; set `CORS_ORIGINS` to the exact frontend origin(s); set `RATE_LIMIT` appropriate to your demo.
 4. Optionally set SMTP or Telegram credentials in the host's secret manager. Leave them unset to retain console dry-run delivery.
-5. Deploy with one app process because APScheduler runs in the web process. Check `/api/health`, then `/docs`. Do not use ephemeral container storage for the database; use managed Postgres (or an explicitly persistent disk for a single-instance demo).
+5. Start the worker after the web migration succeeds. The scheduler runs outside the web process; the web service can scale independently. Check `/health/ready`, `/api/health`, and the admin-only queue status. Do not use ephemeral container storage for the database; use managed Postgres (or an explicitly persistent disk for a single-instance demo).
 6. Configure provider quotas/terms and monitor failed upstream state before showing the prototype.
 
-A production deployment needs operational monitoring, privacy/security review for contact data, a durable scheduler/worker strategy, and public-health validation beyond this college prototype.
+A production review still needs operational monitoring, privacy/security review for contact data, backup restoration drills, and public-health validation beyond this college prototype.
+
+See [Architecture](docs/ARCHITECTURE.md), [Security Audit](docs/SECURITY_AUDIT.md), [Security & Privacy](docs/SECURITY_AND_PRIVACY.md), [Deployment](docs/DEPLOYMENT.md), [Operations](docs/OPERATIONS.md), [Testing](docs/TESTING.md), and the [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) for current behavior and open production-readiness gaps.
 
 ## Tests and CI
 
@@ -134,4 +145,4 @@ python -m pytest -q
 ruff check backend tests
 ```
 
-The tests cover Heat Index and WBGT calculations, risk/heatwave thresholds, API response shape and validation, synthetic fallback behavior, geocoding/coordinate routes, persistent snapshot reuse, subscription/unsubscribe flow, notification content and deduplication, Hindi advisory output, translation key parity, and PWA/static asset routes. The GitHub Actions workflow runs pytest and Ruff. Open-Meteo failures are mocked in automated tests; test live behavior manually through the UI or API when internet is available.
+The tests cover calculations and risk thresholds, API validation, synthetic fallback behavior, geocoding and coordinates, persistent snapshots, consent and contact verification, token hashing and deletion, scheduler deduplication, durable queue retries and worker concurrency, Hindi advisories, translations, and PWA assets. The GitHub Actions workflow runs migrations, pytest, and Ruff. Open-Meteo and notification providers are mocked in normal tests; no real alert is sent by CI.

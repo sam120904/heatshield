@@ -4,6 +4,7 @@ __pycache__/
 *.py[cod]
 .env
 *.db
+*.db-*
 *.sqlite3
 __pypackages__/
 dist/
