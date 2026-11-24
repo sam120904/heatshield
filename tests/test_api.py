@@ -574,6 +574,8 @@ def test_unsupported_live_temperature_falls_back_to_synthetic(monkeypatch):
     assert result.status_code == 200
     assert result.json()['source_status'] == 'synthetic fallback'
     assert len(result.json()['records']) > 0
+    assert weather.UPSTREAM_STATE['status'] == 'unavailable'
+    assert weather.UPSTREAM_STATE['error'] == 'TimeoutError: test timeout'
     weather.clear_cache()
 
 

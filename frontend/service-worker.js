@@ -1,4 +1,4 @@
-const SHELL_CACHE='heatshield-shell-v2';
+const SHELL_CACHE='heatshield-shell-v4';
 const DATA_CACHE='heatshield-data-v1';
 const translations=self.location.port==='5500'?'/i18n':'/static/i18n';
 const SHELL=['/','/style.css','/script.js','/manifest.json','/icon.svg',`${translations}/en.json`,`${translations}/hi.json`,'/vendor/leaflet/leaflet.css','/vendor/leaflet/leaflet.js','/vendor/leaflet/images/marker-icon.png','/vendor/leaflet/images/marker-icon-2x.png','/vendor/leaflet/images/marker-shadow.png','/vendor/chartjs/chart.umd.min.js'];

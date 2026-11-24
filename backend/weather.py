@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
+import logging
 import pandas as pd
 from weather import CITIES, fetch_live, fetch_live_coordinates, load_sample
 from .heat_index import heat_index_c
@@ -11,6 +12,7 @@ from .database import SessionLocal, init_db
 from .models import ForecastSnapshot
 
 UPSTREAM_STATE = {"status": "not_checked", "checked_at": None, "error": None}
+logger = logging.getLogger("heatshield.upstream")
 
 
 def _decorate(frame: pd.DataFrame) -> list[dict]:
@@ -57,8 +59,10 @@ def _snapshot_frame(key: str, fetcher) -> pd.DataFrame:
         frame = fetcher()
         UPSTREAM_STATE.update(status="ok", checked_at=datetime.now(timezone.utc).isoformat(), error=None)
     except Exception as error:
+        detail = f"{type(error).__name__}: {error}"[:240]
         UPSTREAM_STATE.update(status="unavailable", checked_at=datetime.now(timezone.utc).isoformat(),
-                              error=type(error).__name__)
+                              error=detail)
+        logger.warning("Open-Meteo fetch failed for %s (%s)", key, detail)
         raise
     payload = frame.copy()
     payload["time"] = payload["time"].astype(str)

@@ -47,6 +47,8 @@ python -m http.server 5500 --directory frontend
 
 Then open **http://127.0.0.1:5500**. The example CORS list already allows both local origins. Browser geolocation and service workers require localhost/127.0.0.1 or HTTPS.
 
+For the simplest run, use **http://127.0.0.1:8000**. The `:5500` address is served by a separate `http.server` process; if that process stops, an already-open browser tab can continue showing its old rendered page or saved offline dashboard. It is not evidence that the forecast is current. Restart the static server or return to `:8000`, then refresh. Check `/api/health` for the upstream status and confirm the dashboard source badge says `LIVE`.
+
 The backend initializes missing tables at startup as a local convenience. Existing databases must be upgraded with `alembic upgrade head` before the new app version starts; the local database is `heatshield.db` and is ignored by Git.
 
 ## Configuration
