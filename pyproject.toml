@@ -2,6 +2,23 @@
 line-length = 100
 target-version = "py312"
 
+[project]
+name = "heatshield"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "APScheduler>=3.10,<4",
+    "alembic>=1.13,<2",
+    "fastapi",
+    "pandas",
+    "psycopg[binary]>=3.1,<4",
+    "pydantic-settings>=2.2,<3",
+    "requests",
+    "slowapi>=0.1.9,<1",
+    "SQLAlchemy>=2.0,<3",
+    "uvicorn[standard]",
+]
+
 [tool.vercel]
 entrypoint = "backend.main:app"
 
