@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import math
 import json
 import logging
+import os
 from sqlalchemy import text
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -41,7 +42,10 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 
 @asynccontextmanager
 async def lifespan(_app):
-    init_db()
+    # Vercel may start many function instances concurrently. Schema creation
+    # belongs in a one-off Alembic migration step, not each function startup.
+    if os.getenv("VERCEL") != "1":
+        init_db()
     yield
 
 
