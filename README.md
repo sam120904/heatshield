@@ -136,6 +136,8 @@ Docker Compose persists the default SQLite database in a named volume. The conta
 
 A production review still needs operational monitoring, privacy/security review for contact data, backup restoration drills, and public-health validation beyond this college prototype.
 
+For the Vercel setup, including PostgreSQL, SMTP, migrations, and the separate persistent alert worker, follow the [Vercel deployment guide](docs/DEPLOYMENT.md).
+
 See [Architecture](docs/ARCHITECTURE.md), [Security Audit](docs/SECURITY_AUDIT.md), [Security & Privacy](docs/SECURITY_AND_PRIVACY.md), [Deployment](docs/DEPLOYMENT.md), [Operations](docs/OPERATIONS.md), [Testing](docs/TESTING.md), and the [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) for current behavior and open production-readiness gaps.
 
 ## Tests and CI
